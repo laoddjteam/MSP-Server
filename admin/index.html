@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSP Music 服务器控制台</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--fg:#18181b;--muted:#71717a;--line:#e4e4e7;--accent:#2563eb;--danger:#dc2626;--ok:#16a34a;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+.top{background:var(--card);border-bottom:1px solid var(--line);padding:14px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:5}
+.top h1{font-size:16px;margin:0;font-weight:600}
+.top .meta{font-size:12px;color:var(--muted)}
+.wrap{max-width:1100px;margin:0 auto;padding:24px 20px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px;margin-bottom:16px}
+h2{font-size:15px;margin:0 0 14px}h3{font-size:13px;margin:18px 0 10px;color:var(--muted)}
+.sub{color:var(--muted);font-size:13px;margin:0 0 16px}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
+input,select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:12px;background:#fff;color:var(--fg)}
+button{padding:8px 14px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;font:inherit;cursor:pointer}
+button.ghost{background:transparent;color:var(--fg);border-color:var(--line)}
+button.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+button:disabled{opacity:.5;cursor:default}button.sm{padding:4px 9px;font-size:12px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:18px;border-bottom:1px solid var(--line)}
+.tab{padding:10px 16px;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);cursor:pointer;font-size:14px;border-radius:0}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.pane{display:none}.pane.active{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.metric{background:var(--bg);border-radius:8px;padding:14px}
+.metric b{display:block;font-size:22px;font-weight:600;margin-top:3px}
+.metric span{font-size:12px;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--muted);font-weight:500;font-size:12px}
+.ok{color:var(--ok)}.bad{color:var(--danger)}.warn{color:var(--warn)}
+.err{color:var(--danger);font-size:13px;min-height:18px;margin:6px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hint{font-size:12px;color:var(--muted);margin-top:10px}
+code{background:var(--bg);padding:2px 6px;border-radius:4px;font-size:12px;word-break:break-all}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 16px}
+label.check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--fg);margin:7px 0}
+label.check input{width:auto;margin:0}
+.msg{font-size:13px;margin-top:8px;min-height:18px}
+.bar{height:8px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.login-box{max-width:420px;margin:12vh auto}
+.login-box h1{font-size:20px;margin:0 0 6px;text-align:center}
+</style>
+</head>
+<body>
+<div id="loginWrap" class="wrap">
+  <div class="card login-box">
+    <h1>MSP Music 控制台</h1><p class="sub" style="text-align:center">服务器管理登录</p>
+    <label>账号</label><input id="account" autocomplete="username" placeholder="owner">
+    <label>密码</label><input id="password" type="password" autocomplete="current-password">
+    <div class="err" id="loginErr"></div>
+    <button id="loginBtn" style="width:100%">登录</button>
+  </div>
+</div>
+<div id="app" style="display:none">
+  <div class="top"><h1>MSP Music 服务器控制台</h1><div class="meta"><span id="topStatus"></span>　<button class="ghost sm" id="logoutBtn">退出</button></div></div>
+  <div class="wrap">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-pane="overview">概览</button>
+      <button class="tab" data-pane="library">曲库与存储</button>
+      <button class="tab" data-pane="users">用户与权限</button>
+      <button class="tab" data-pane="system">系统监控</button>
+      <button class="tab" data-pane="lyrics">本地歌词库</button>
+      <button class="tab" data-pane="backup">备份与恢复</button>
+      <button class="tab" data-pane="domain">域名绑定</button>
+      <button class="tab" data-pane="data">本地数据</button>
+      <button class="tab" data-pane="settings">设置</button>
+    </div>
+    <div class="pane active" id="pane-overview">
+      <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">运行状态</h2><button class="ghost sm" id="refreshBtn">刷新</button></div>
+        <p class="sub" id="serverInfo" style="margin:8px 0 18px"></p><div class="grid" id="metrics"></div></div>
+      <div class="card"><h2>最近审计</h2><table><thead><tr><th>时间</th><th>动作</th><th>IP</th><th>结果</th></tr></thead><tbody id="audit"></tbody></table></div>
+      <div class="card"><h2>服务器指纹</h2><p class="sub" id="fp">读取中…</p><p class="hint">客户端首次连接会记住指纹，变更后拒绝连接。</p></div>
+    </div>
+    <div class="pane" id="pane-library">
+      <div class="card"><h2>存储与扫描</h2><p class="sub" id="mediaInfo"></p>
+        <div class="row"><button id="scanBtn">重新扫描</button><button class="ghost" id="scrapeNowBtn">刮削缺失曲目</button></div><div class="msg" id="libMsg"></div></div>
+      <div class="card"><h2>曲目列表</h2>
+        <div class="row" style="margin-bottom:12px"><input id="trackSearch" placeholder="搜索标题/歌手/专辑" style="flex:1;margin:0"><button class="ghost" id="trackSearchBtn">搜索</button></div>
+        <table><thead><tr><th>标题</th><th>歌手</th><th>专辑</th><th>时长</th><th></th></tr></thead><tbody id="tracks"></tbody></table><p class="hint" id="trackCount"></p></div>
+    </div>
+    <div class="pane" id="pane-users">
+      <div class="card"><h2>新建用户</h2><div class="form-grid">
+        <div><label>账号</label><input id="newAccount" placeholder="3-64 位小写字母数字"></div>
+        <div><label>显示名</label><input id="newDisplay" placeholder="可选"></div>
+        <div><label>邮箱</label><input id="newEmail" placeholder="可选，用于验证码登录"></div>
+        <div><label>密码</label><input id="newPassword" type="password" placeholder="至少 8 位"></div>
+        <div><label>角色</label><select id="newRole"><option value="member">member</option><option value="guest">guest</option><option value="owner">owner</option></select></div>
+      </div><button id="createUserBtn">创建用户</button><div class="msg" id="userMsg"></div></div>
+      <div class="card"><h2>用户列表</h2><table><thead><tr><th>账号</th><th>显示名</th><th>邮箱</th><th>角色</th><th>创建</th><th>操作</th></tr></thead><tbody id="users"></tbody></table></div>
+      <div class="card"><h2>会话管理</h2><table><thead><tr><th>账号</th><th>设备</th><th>到期</th><th>状态</th></tr></thead><tbody id="sessions"></tbody></table>
+        <div style="margin-top:12px"><button class="danger" id="revokeAllBtn">撤销所有会话</button></div></div>
+    </div>
+    <div class="pane" id="pane-system">
+      <div class="card"><h2>资源使用</h2><div class="grid" id="sysMetrics"></div>
+        <h3>内存</h3><div class="bar"><i id="memBar" style="width:0"></i></div><p class="hint" id="memText"></p>
+        <h3>磁盘（媒体目录）</h3><div class="bar"><i id="diskBar" style="width:0"></i></div><p class="hint" id="diskText"></p></div>
+      <div class="card"><h2>运行信息</h2><table><tbody id="runtime"></tbody></table></div>
+      <div class="card"><h2>运行日志</h2>
+        <div class="row"><button id="logRefreshBtn">刷新</button><button class="ghost" id="logAutoBtn">自动刷新：关</button><button class="ghost" id="logDownloadBtn">下载完整日志</button></div>
+        <pre id="log-view" style="max-height:340px;overflow:auto;font-size:11.5px;line-height:1.55;background:var(--surface-2);padding:12px;border-radius:8px;white-space:pre-wrap;word-break:break-all;margin:10px 0 0;">加载中…</pre>
+      </div>
+    </div>
+    <div class="pane" id="pane-lyrics">
+      <div class="card"><h2>本地歌词库</h2>
+        <p class="sub">指定一个存放 .lrc 文件的目录，搜刮时优先从本地匹配；歌词会被复制到音乐同目录永久保存，不依赖网络。</p>
+        <div class="row"><input id="lyricDir" placeholder="/volume1/music/lyrics" style="flex:1;margin:0"><button id="scanLyricsBtn">扫描建索引</button><button class="ghost" id="applyLyricsBtn">导入到曲库</button></div>
+        <p class="hint" id="lyricInfo"></p><div class="msg" id="lyricMsg"></div>
+      </div>
+      <div class="card"><h2>导入外部 .lrc 目录</h2>
+        <p class="sub">从另一个目录批量导入歌词到索引（不会复制文件，仅建立匹配关系）。</p>
+        <div class="row"><input id="importLyricDir" placeholder="外部歌词目录" style="flex:1;margin:0"><button class="ghost" id="importLyricsBtn">导入</button></div>
+        <div class="msg" id="importLyricMsg"></div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-backup">
+      <div class="card"><h2>创建备份</h2><p class="sub">包含数据库与主密钥，密钥权限 0600。请离线妥善保存。</p>
+        <button id="createBackupBtn">立即备份</button><div class="msg" id="backupMsg"></div></div>
+      <div class="card"><h2>备份列表</h2><table><thead><tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead><tbody id="backups"></tbody></table></div>
+      <div class="card"><h2>从备份恢复</h2><p class="sub">会覆盖当前数据库与密钥，恢复后建议重启服务。</p>
+        <input type="file" id="restoreFile" accept=".tar.gz,.gz"><button class="danger" id="restoreBtn">恢复</button><div class="msg" id="restoreMsg"></div></div>
+    </div>
+    <div class="pane" id="pane-domain">
+      <div class="card"><h2>当前监听</h2><p class="sub" id="listenInfo"></p></div>
+      <div class="card"><h2>绑定域名步骤</h2><ol id="domainSteps" style="padding-left:20px"></ol></div>
+      <div class="card"><h2>Caddy 反代配置（推荐）</h2><p class="sub">Caddy 自动申请并续期证书，最省事。</p><pre id="caddyConf" style="background:var(--bg);padding:14px;border-radius:8px;overflow:auto"></pre></div>
+      <div class="card"><h2>nginx 反代配置</h2><pre id="nginxConf" style="background:var(--bg);padding:14px;border-radius:8px;overflow:auto"></pre></div>
+    </div>
+
+    <div class="pane" id="pane-data">
+      <div class="card"><h2>本地数据存放位置</h2>
+        <p class="sub">所有用户数据都保存在本机，不上传云端。密码用 scrypt 哈希存储，音源 Cookie 用 AES-256-GCM 加密，主密钥只有你自己有。</p>
+        <table><tbody id="dataPaths"></tbody></table>
+        <p class="hint">修改路径后需重启服务生效；旧文件会自动迁移，请确认新目录可写。</p>
+      </div>
+      <div class="card"><h2>修改存储路径</h2><div class="form-grid">
+        <div><label>曲库数据库（文件）</label><input id="pathDb" placeholder="/volume1/@appdata/mspmusic/data/music-library.db"></div>
+        <div><label>主密钥（文件，权限 0600）</label><input id="pathSecret" placeholder="/volume1/@appdata/mspmusic/data/server.key"></div>
+        <div><label>媒体目录</label><input id="pathMedia" placeholder="/volume1/music"></div>
+        <div><label>歌词库目录</label><input id="pathLyric" placeholder="/volume1/music/lyrics"></div>
+        <div><label>备份目录</label><input id="pathBackup" placeholder="/volume1/@appdata/mspmusic/backups"></div>
+      </div><button id="savePathsBtn">保存并迁移</button><div class="msg" id="pathsMsg"></div></div>
+    </div>
+
+    <div class="pane" id="pane-settings">
+      <div class="card"><h2>邮箱验证码</h2><p class="sub">开启后客户端可用「邮箱 + 验证码」登录。</p><div class="form-grid">
+        <div><label>启用</label><label class="check"><input type="checkbox" id="smtpEnabled"> 启用邮箱登录</label></div>
+        <div><label>SMTP 主机</label><input id="smtpHost" placeholder="smtp.example.com"></div>
+        <div><label>端口</label><input id="smtpPort" placeholder="587"></div>
+        <div><label>发件邮箱 / 用户名</label><input id="smtpUser"></div>
+        <div><label>密码 / 授权码</label><input id="smtpPassword" type="password" placeholder="留空表示不修改"></div>
+        <div><label>SSL（465）</label><label class="check"><input type="checkbox" id="smtpSecure"> 使用 SSL</label></div>
+        <div><label>内网明文</label><label class="check"><input type="checkbox" id="smtpAllowPlain"> 不要求 STARTTLS</label></div>
+      </div><div class="row"><button id="saveMailBtn">保存</button><button class="ghost" id="testMailBtn">发送测试邮件</button><input id="testMailTo" placeholder="收件邮箱" style="width:200px;margin:0"></div><div class="msg" id="mailMsg"></div></div>
+      <div class="card"><h2>歌曲搜刮</h2><div class="form-grid">
+        <div><label>来源优先级</label><input id="scrapeSources" placeholder="qq,netease,musicbrainz,lrclib"></div>
+        <div><label>并发数 1-8</label><input id="scrapeConcurrency"></div>
+      </div>
+        <label class="check"><input type="checkbox" id="scrapeEnabled"> 启用搜刮</label>
+        <label class="check"><input type="checkbox" id="scrapeCover"> 下载封面</label>
+        <label class="check"><input type="checkbox" id="scrapeLyrics"> 下载歌词</label>
+        <label class="check"><input type="checkbox" id="scrapeAutoOnScan"> 扫描后自动刮削</label>
+        <div class="row" style="margin-top:10px"><button id="saveScrapeBtn">保存</button></div><div class="msg" id="scrapeMsg"></div></div>
+    </div>
+  </div>
+</div>
+<script src="/admin/app.js"></script>
+</body>
+</html>

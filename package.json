@@ -1,0 +1,19 @@
+{
+  "name": "msp-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MSP Music standalone server (Linux, zero runtime dependencies)",
+  "main": "src/index.js",
+  "bin": {
+    "msp-server-setup": "bin/setup.js"
+  },
+  "scripts": {
+    "setup": "node bin/setup.js",
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "license": "GPL-3.0"
+}

@@ -1,0 +1,15 @@
+# 复制为 server.yaml 后按需修改；也可以用环境变量覆盖同名键（大写）
+host: 127.0.0.1
+port: 18753
+dataDir: ./data
+mediaDir: /srv/music
+# 可选：只允许这个 origin 跨域访问；Electron 走 IPC 时留空即可
+allowOrigin:
+# S4 公网部署：外部访问地址（Caddy 自动证书），仅用于指纹与提示
+publicUrl: https://music.example.com
+# 由反向代理终止 TLS 时开启 HSTS（max-age 默认 31536000）
+hsts: enabled
+hstsMaxAge: 31536000
+# 登录失败锁定：10 次 / 15 分钟
+lockThreshold: 10
+lockMinutes: 15

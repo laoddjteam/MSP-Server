@@ -11,15 +11,20 @@ const settings = require('./settings');
 
 function parseName(name) {
   let s = String(name || '').replace(/[_]+/g, ' ').trim();
-  s = s.replace(/\s*\(\s*(?:19|20)\d{2}\s*\)\s*$/, '')
+  // 顺序很关键：先剥扩展名，才能让结尾的 [专辑]/（专辑） 被剥掉
+  s = s.replace(/\.(mp3|flac|wav|ogg|m4a|aac|wma|ape|aiff)$/i, '')
+       .replace(/\s*\(\s*(?:19|20)\d{2}\s*\)\s*$/, '')
+       .replace(/\s*[\[（][^\]）]*[～~][^\]）]*[\]）]\s*$/, '')   // [A ～ B] 专辑双名
        .replace(/\s*\[[^\]]*\]\s*$/, '')
-       .replace(/\.(mp3|flac|wav|ogg|m4a|aac|wma|ape|aiff)$/i, '')
+       .replace(/\s*（[^）]*）\s*$/, '')
        .trim();
   const parts = s.split(/\s+[-–—]\s+/);
   if (parts.length >= 2) {
-    return { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() };
+    const a = parts[0].trim(), t = parts.slice(1).join(' - ').trim();
+    // 文件名两种流派都存在："歌手 - 标题" 与 "标题 - 歌手[专辑]"——返回主解释 + 备用解释
+    return { artist: a, title: t, alt: { artist: t, title: a } };
   }
-  return { artist: '', title: s };
+  return { artist: '', title: s, alt: null };
 }
 
 // ── 匹配算法：从客户端 main.js 移植（归一化 + Dice 二元组相似度）──
@@ -48,16 +53,21 @@ function diceSimilarity(a, b) {
 }
 
 // 返回结果 0~100（客户端 0~1 × 100），标题权重 0.6 + 歌手 0.4
-function scoreMatch(track, row) {
+function orientScore(q, row) {
   // broker 搜索结果字段是 name（不是 title）——兼容两种
   const rt = row.title || row.name || '';
-  const t = diceSimilarity(track.title, rt);
-  const a = track.artist ? diceSimilarity(track.artist, row.artist || '') : 0.5;
+  const t = diceSimilarity(q.title, rt);
+  const a = q.artist ? diceSimilarity(q.artist, row.artist || '') : 0.5;
   let score = (t * 0.6 + a * 0.4) * 100;
   // 完全包含关系直接给高分（处理日文名/中文名互译等情况）
-  const nt = normalizeText(track.title), nr = normalizeText(rt);
+  const nt = normalizeText(q.title), nr = normalizeText(rt);
   if (nt && nr && (nt === nr || nt.includes(nr) || nr.includes(nt))) score = Math.max(score, 90);
   return score;
+}
+function scoreMatch(track, row) {
+  let best = orientScore({ artist: track.artist, title: track.title }, row);
+  if (track.alt) best = Math.max(best, orientScore({ artist: track.alt.artist, title: track.alt.title }, row));
+  return best;
 }
 
 async function scrapeOne(track, cfg) {

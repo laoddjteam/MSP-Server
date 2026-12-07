@@ -84,20 +84,22 @@ function createGateway(cfg, secret) {
     }
   }
 
-  function signedUrl(trackId, deviceId, ttl = 60) {
+  function signedUrl(trackId, deviceId, ttl = 60, q = '') {
     const exp = db.now() + ttl;
     const sig = auth.sha256(crypto.createHmac('sha256', secret)
-      .update(`${trackId}:${exp}:${deviceId}`).digest('hex'));
-    return `/api/v1/stream/${trackId}?exp=${exp}&dev=${encodeURIComponent(deviceId)}&sig=${sig}`;
+      .update(`${trackId}:${exp}:${deviceId}:${q}`).digest('hex'));
+    const qs = `exp=${exp}&dev=${encodeURIComponent(deviceId)}&sig=${sig}` + (q ? `&q=${q}` : '');
+    return `/api/v1/stream/${trackId}?${qs}`;
   }
 
   function validSigned(urlObj, trackId) {
     const exp = Number(urlObj.searchParams.get('exp'));
     const dev = urlObj.searchParams.get('dev') || '';
     const sig = urlObj.searchParams.get('sig') || '';
+    const q = urlObj.searchParams.get('q') || '';
     if (!exp || exp < db.now()) return false;
     const expected = auth.sha256(crypto.createHmac('sha256', secret)
-      .update(`${trackId}:${exp}:${dev}`).digest('hex'));
+      .update(`${trackId}:${exp}:${dev}:${q}`).digest('hex'));
     return sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
   }
 
@@ -247,8 +249,23 @@ function createGateway(cfg, secret) {
       const track = db.getTrack(mStream[1]);
       if (!track) return sendJson(res, 404, { error: { code: 'E_NOT_FOUND', message: '曲目不存在' } });
       if (ctx) db.addHistory(ctx.user.id, track.track_key);
-      const status = stream.serveAudio(req, res, track.path, cfg.mediaDir);
-      if (status === 403) return sendJson(res, 403, { error: { code: 'E_PATH', message: '路径越界' } });
+      // 智能转码：q=auto + 远程来源 + ffmpeg 可用 → 优先提供 320k 转码缓存（未就绪时先播原文件并后台转码）
+      const q = urlObj.searchParams.get('q') || '';
+      let serveFile = track.path, serveDir = cfg.mediaDir, serveMime = null;
+      if (q === 'auto' && stream.isRemoteSource(req) && stream.hasFfmpeg()) {
+        if (stream.transcodeDone(cfg.dataDir, track.track_key)) {
+          serveFile = stream.transcodeFile(cfg.dataDir, track.track_key);
+          serveDir = cfg.dataDir; serveMime = 'audio/mpeg';
+        } else {
+          stream.startTranscode(track, cfg.dataDir, cfg.mediaDir);
+        }
+      }
+      let status;
+      if (serveMime) status = stream.sendFile(req, res, serveFile, { mime: serveMime, cache: true }) ? 200 : 404;
+      else {
+        status = stream.serveAudio(req, res, serveFile, serveDir);
+        if (status === 403) return sendJson(res, 403, { error: { code: 'E_PATH', message: '路径越界' } });
+      }
       if (status === 404) return sendJson(res, 404, { error: { code: 'E_NOT_FOUND', message: '文件不存在' } });
       return;
     }
@@ -351,7 +368,21 @@ function createGateway(cfg, secret) {
       const urlBody = await readBody(req);
       // 桌面客户端一首歌几分钟 + seek 多次 Range 请求，60s 会中途断流；允许最长 24h
       const ttl = Math.min(Math.max(Number(urlBody && urlBody.ttl) || 60, 60), 86400);
-      return sendJson(res, 200, { url: signedUrl(mUrl[1], ctx.session.device_id, ttl), expires_in: ttl });
+      const quality = urlBody && urlBody.quality === 'auto' ? 'auto' : 'original';
+      const track = db.getTrack(mUrl[1]);
+      let transcoding = false;
+      if (quality === 'auto' && stream.isRemoteSource(req) && stream.hasFfmpeg() && track) {
+        if (stream.transcodeDone(cfg.dataDir, track.track_key)) transcoding = false;
+        else { stream.startTranscode(track, cfg.dataDir, cfg.mediaDir); transcoding = true; }
+      }
+      // q=auto 时签名也带 q：GET 侧按「远程+转码缓存就绪与否」自动决定实际供给（转码未就绪则临时播原文件）
+      const q = quality === 'auto' ? 'auto' : '';
+      return sendJson(res, 200, { url: signedUrl(mUrl[1], ctx.session.device_id, ttl, q), expires_in: ttl, transcoding });
+    }
+
+    const mTs = /^\/api\/v1\/stream\/([0-9a-f]{16})\/transcode-status$/.exec(p);
+    if (mTs && method === 'GET') {
+      return sendJson(res, 200, { status: stream.transcodeStatus(mTs[1], cfg.dataDir) });
     }
 
     if (p === '/api/v1/favorites') {

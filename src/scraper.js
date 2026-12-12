@@ -271,7 +271,8 @@ async function scrapeArtistPhotos(dataDir, limit = 80) {
 }
 
 function listUnscraped(limit = 100) {
-  return db.listRawTracks(limit).filter((t) => !t.artist || !t.album || t.title === t.name);
+  // 取全量再过滤：避免前 N 条被已刮曲目占满导致「待刮 0」假象
+  return db.listRawTracks(2000).filter((t) => !t.artist || !t.album || t.title === t.name).slice(0, limit);
 }
 
 let running = false;

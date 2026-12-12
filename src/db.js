@@ -454,6 +454,12 @@ module.exports = {
   upsertTracks, trackCount, listTracks, getTrack, publicTrack,
   allTracks: () => db.prepare('SELECT * FROM tracks').all(),
   pruneTracks: (keys) => keys.forEach(deleteTrack),
+  migrateTrackRefs: (fromKey, toKey) => {
+    try {
+      db.prepare('UPDATE favorites SET track_key = ? WHERE track_key = ? AND song_id NOT IN (SELECT song_id FROM favorites WHERE track_key = ?)').run(toKey, fromKey, toKey);
+      db.prepare('UPDATE play_history SET track_key = ? WHERE track_key = ?').run(toKey, fromKey);
+    } catch { /* ignore */ }
+  },
   updateTrackPath: (key, p) => { try { db.prepare('UPDATE tracks SET path = ?, folder = ? WHERE track_key = ?').run(p, require('path').dirname(p), key); } catch { /* ignore */ } },
   updateDurations: (list) => {
     const st = db.prepare('UPDATE tracks SET duration = ? WHERE track_key = ?');

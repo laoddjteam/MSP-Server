@@ -309,12 +309,17 @@ function createGateway(cfg, secret) {
       if (user.role !== 'owner') return sendJson(res, 403, { error: { code: 'E_FORBIDDEN', message: '需要管理员权限' } });
       const count = library.scan(cfg.mediaDir);
       broadcast('library:scan-progress', { done: true, count });
-      let scrape = null;
+      // 后台执行：扫描响应立即返回，刮削异步跑完广播结果
+      let scrapeStarted = false;
       if (settings.scrape().autoOnScan) {
-        scrape = await scraper.run({ limit: 50, dataDir: cfg.dataDir });
-        broadcast('library:scrape-progress', scrape);
+        if (!scraper.isRunning()) {
+          scrapeStarted = true;
+          scraper.run({ maxTotal: 300, dataDir: cfg.dataDir })
+            .then((r) => broadcast('library:scrape-progress', r))
+            .catch(() => {});
+        }
       }
-      return sendJson(res, 200, { ok: true, count, scrape });
+      return sendJson(res, 200, { ok: true, count, scrape: scrapeStarted ? { started: true } : null });
     }
 
     // 手动触发歌手照片刮削（owner）
@@ -329,10 +334,22 @@ function createGateway(cfg, secret) {
     if (p === '/api/v1/library/scrape' && method === 'POST') {
       if (user.role !== 'owner') return sendJson(res, 403, { error: { code: 'E_FORBIDDEN', message: '需要管理员权限' } });
       const body = await readBody(req);
-      const result = await scraper.run({ limit: Math.min(Number(body.limit) || 50, 200), trackKey: body.trackKey });
-      broadcast('library:scrape-progress', result);
-      db.writeAudit({ userId: user.id, action: 'library.scrape', ip: ip(req), ua: req.headers['user-agent'], ok: !!result.ok });
-      return sendJson(res, 200, result);
+      if (body.trackKey) {
+        // 单曲重刮保持同步
+        const result = await scraper.run({ trackKey: body.trackKey, dataDir: cfg.dataDir });
+        broadcast('library:scrape-progress', result);
+        db.writeAudit({ userId: user.id, action: 'library.scrape', ip: ip(req), ua: req.headers['user-agent'], ok: !!result.ok });
+        return sendJson(res, 200, result);
+      }
+      // 批量刮削后台化：一次触发刮到完（上限 500 首），管理台立即返回
+      if (scraper.isRunning()) {
+        return sendJson(res, 409, { error: { code: 'E_RUNNING', message: '刮削任务进行中，请稍候' } });
+      }
+      scraper.run({ maxTotal: Math.max(100, Math.min(Number(body.limit) || 500, 1000)), dataDir: cfg.dataDir })
+        .then((r) => { broadcast('library:scrape-progress', r); db.writeAudit({ userId: user.id, action: 'library.scrape', ip: ip(req), ua: req.headers['user-agent'], ok: !!r.ok }); })
+        .catch(() => {});
+      db.writeAudit({ userId: user.id, action: 'library.scrape.start', ip: ip(req), ua: req.headers['user-agent'], ok: true });
+      return sendJson(res, 200, { ok: true, started: true, message: '后台刮削已启动（每次最多 500 首，批间自动缓冲）' });
     }
 
     const mCover = /^\/api\/v1\/library\/cover\/([0-9a-f]{16})$/.exec(p);

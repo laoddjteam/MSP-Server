@@ -186,8 +186,12 @@ $('scanBtn').onclick = async () => {
   catch (e) { msg($('libMsg'), e.message, false); }
 };
 $('scrapeNowBtn').onclick = async () => {
-  msg($('libMsg'), '刮削中，可能需要几分钟…');
-  try { const r = await api('/api/v1/library/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"limit":50}' }); msg($('libMsg'), `完成：成功 ${r.success} / 失败 ${r.failed}`); loadLibrary(); }
+  msg($('libMsg'), '后台刮削已启动：标签优先 + 全部刮到完，曲库列表稍后自动更新…');
+  try {
+    const r = await api('/api/v1/library/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"limit":500}' });
+    if (r.started) { msg($('libMsg'), '后台刮削进行中（每次最多 500 首，一批批刮到完）——完成后曲库自动刷新，可稍后手动点「刷新」查看结果'); setTimeout(() => loadLibrary(), 20000); }
+    else { msg($('libMsg'), `完成：成功 ${r.success} / 失败 ${r.failed}`); loadLibrary(); }
+  }
   catch (e) { msg($('libMsg'), e.message, false); }
 };
 $('trackSearchBtn').onclick = () => loadLibrary($('trackSearch').value.trim());

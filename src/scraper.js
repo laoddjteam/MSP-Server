@@ -85,8 +85,37 @@ function findLocalCover(trackPath) {
   return null;
 }
 
+// 内嵌标签读取（客户端逻辑第 1 步：Mp3tag 等打的标签优先于文件名）
+let mmCache = null;
+async function loadMM() {
+  if (mmCache !== null) return mmCache;
+  try {
+    const raw = require('music-metadata');
+    mmCache = raw.loadMusicMetadata ? await raw.loadMusicMetadata() : raw;
+  } catch { mmCache = false; }
+  return mmCache;
+}
+async function readTrackTags(track) {
+  try {
+    const mm = await loadMM();
+    if (!mm || !mm.parseFile || !track.path || !fs.existsSync(track.path)) return {};
+    const meta = await mm.parseFile(track.path, { duration: false });
+    const c = meta.common || {};
+    const artist = (Array.isArray(c.artistspec) && c.artistspec[0]) || c.artist || (Array.isArray(c.artist) && c.artist[0]) || '';
+    return { title: String(c.title || '').trim(), artist: String(artist || '').trim(), album: String(c.album || '').trim() };
+  } catch { return {}; }
+}
+
 async function scrapeOne(track, cfg) {
-  const q = parseName(track.name || track.title || path.basename(track.path || ''));
+  // 完全套用客户端 getFullSongInfo 的关键词逻辑：标签优先，文件名解析兜底并作为备选关键词
+  const fn = parseName(track.name || track.title || path.basename(track.path || ''));
+  const tags = await readTrackTags(track);
+  const q = {
+    title: tags.title || fn.title || '',
+    artist: tags.artist || fn.artist || '',
+    album: tags.album || fn.album || '',
+    alt: (tags.title || tags.artist) ? fn.alt : null,
+  };
   const keyword = [q.artist, q.title].filter(Boolean).join(' ');
   if (!keyword) return { ok: false, reason: 'no_keyword' };
 
@@ -210,35 +239,61 @@ function listUnscraped(limit = 100) {
   return db.listRawTracks(limit).filter((t) => !t.artist || !t.album || t.title === t.name);
 }
 
+let running = false;
+function isRunning() { return running; }
+
 async function run(options = {}) {
   const cfg = settings.scrape();
   const dataDir = String(options.dataDir || '');
   if (!cfg.enabled) return { ok: false, reason: 'disabled' };
-  const only = options.trackKey ? [db.getTrack(options.trackKey)].filter(Boolean) : listUnscraped(options.limit || 50);
-  const concurrency = cfg.concurrency;
+  if (running) return { ok: false, reason: 'already_running' };
+  running = true;
   const results = [];
-  let cursor = 0;
-  async function worker() {
-    while (cursor < only.length) {
-      const t = only[cursor++];
-      try { results.push({ track: t.track_key, ...(await scrapeOne(t, cfg)) }); }
-      catch (e) { results.push({ track: t.track_key, ok: false, error: e.message }); }
+  try {
+    if (options.trackKey) {
+      const t = db.getTrack(options.trackKey);
+      if (!t) return { ok: false, reason: 'not_found' };
+      results.push({ track: t.track_key, ...(await scrapeOne(t, cfg)) });
+    } else {
+      // 批次循环：一直刮到曲库里没有待刮曲目（或达到单次上限），批间缓冲防上游限流
+      const batch = 50;
+      const maxTotal = Math.max(1, Math.min(Number(options.maxTotal) || 500, 2000));
+      let total = 0;
+      for (;;) {
+        const only = listUnscraped(batch);
+        if (!only.length) break;
+        const concurrency = cfg.concurrency;
+        let cursor = 0;
+        async function worker() {
+          while (cursor < only.length) {
+            const t = only[cursor++];
+            try { results.push({ track: t.track_key, ...(await scrapeOne(t, cfg)) }); }
+            catch (e) { results.push({ track: t.track_key, ok: false, error: e.message }); }
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(concurrency, only.length) }, worker));
+        total += only.length;
+        if (total >= maxTotal || only.length < batch) break;
+        await new Promise((r) => setTimeout(r, 2500));
+      }
     }
+    // 曲目刮削完成后：为新歌手抓取头像（网易云歌手搜索，存 dataDir/artists/）
+    let artistPhotos = null;
+    if (dataDir) {
+      try { artistPhotos = await scrapeArtistPhotos(dataDir, 60); } catch { artistPhotos = null; }
+    }
+    return {
+      ok: true,
+      total: results.length,
+      success: results.filter((r) => r.ok).length,
+      failed: results.filter((r) => !r.ok).length,
+      artistPhotos,
+      results: results.slice(0, 50),
+    };
+  } finally {
+    running = false;
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, only.length) }, worker));
-  // 曲目刮削完成后：为新歌手抓取头像（网易云歌手搜索，存 dataDir/artists/）
-  let artistPhotos = null;
-  if (dataDir) {
-    try { artistPhotos = await scrapeArtistPhotos(dataDir, 60); } catch { artistPhotos = null; }
-  }
-  return {
-    ok: true,
-    total: only.length,
-    success: results.filter((r) => r.ok).length,
-    failed: results.filter((r) => !r.ok).length,
-    artistPhotos,
-    results: results.slice(0, 50),
-  };
 }
 
-module.exports = { parseName, scrapeOne, listUnscraped, run, artistKeyOf, scrapeArtistPhoto, scrapeArtistPhotos };
+
+module.exports = { parseName, scrapeOne, listUnscraped, run, isRunning, artistKeyOf, scrapeArtistPhoto, scrapeArtistPhotos };

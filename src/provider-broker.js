@@ -227,7 +227,18 @@ const SEARCH = { netease: neteaseSearch, qq: qqSearch, kugou: kugouSearch, bilib
 const RESOLVE = { netease: neteaseResolve, qq: qqResolve, kugou: kugouResolve, bilibili: bilibiliResolve };
 const LYRICS = { netease: neteaseLyrics, qq: qqLyrics };
 
+// 每源全局节流：并发 worker 也按源串行化，防止打爆上游 API 被风控
+const lastReqAt = {};
+const SRC_GAP_MS = 350;
+async function throttle(provider) {
+  const prev = lastReqAt[provider] || 0;
+  const gap = Date.now() - prev;
+  if (gap < SRC_GAP_MS) await new Promise((r) => setTimeout(r, SRC_GAP_MS - gap));
+  lastReqAt[provider] = Date.now();
+}
+
 async function search(provider, keyword, limit = 30, secret = '', userId = '') {
+  await throttle(provider);
   assertProvider(provider);
   const q = String(keyword || '').trim();
   if (!q) return [];
@@ -239,6 +250,7 @@ async function search(provider, keyword, limit = 30, secret = '', userId = '') {
 }
 
 async function resolve(provider, id, secret = '', userId = '', extra = {}) {
+  await throttle(provider);
   assertProvider(provider);
   if (!id) throw new Error('缺少歌曲 id');
   const cookie = cookieFor(secret, userId, provider);
@@ -246,6 +258,7 @@ async function resolve(provider, id, secret = '', userId = '', extra = {}) {
 }
 
 async function lyrics(provider, id, secret = '', userId = '') {
+  await throttle(provider);
   assertProvider(provider);
   if (!LYRICS[provider]) return { source: provider, available: false };
   const cookie = cookieFor(secret, userId, provider);

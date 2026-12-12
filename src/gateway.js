@@ -352,6 +352,12 @@ function createGateway(cfg, secret) {
       return sendJson(res, 200, { ok: true, started: true, message: '后台刮削已启动（每次最多 500 首，批间自动缓冲）' });
     }
 
+    // 刮削进度查询（owner）
+    if (p === '/api/v1/library/scrape/status' && method === 'GET') {
+      if (user.role !== 'owner') return sendJson(res, 403, { error: { code: 'E_FORBIDDEN', message: '需要管理员权限' } });
+      return sendJson(res, 200, scraper.getProgress());
+    }
+
     const mCover = /^\/api\/v1\/library\/cover\/([0-9a-f]{16})$/.exec(p);
     if (mCover) {
       const file = library.coverFile(db.getTrack(mCover[1]), cfg.dataDir);

@@ -250,6 +250,8 @@ function listUnscraped(limit = 100) {
 }
 
 let running = false;
+let progress = { running: false, total: 0, done: 0, success: 0, failed: 0, current: '', startedAt: null, finishedAt: null, lastSummary: null };
+function getProgress() { return Object.assign({}, progress); }
 function isRunning() { return running; }
 
 async function run(options = {}) {
@@ -263,8 +265,13 @@ async function run(options = {}) {
     if (options.trackKey) {
       const t = db.getTrack(options.trackKey);
       if (!t) return { ok: false, reason: 'not_found' };
-      results.push({ track: t.track_key, ...(await scrapeOne(t, cfg, dataDir)) });
+      progress = { running: true, total: 1, done: 0, success: 0, failed: 0, current: t.title || t.name || '', startedAt: Date.now(), finishedAt: null, lastSummary: progress.lastSummary };
+      const r0 = await scrapeOne(t, cfg, dataDir);
+      results.push({ track: t.track_key, ...r0 });
+      progress.done = 1; if (r0.ok) progress.success = 1; else progress.failed = 1;
     } else {
+      progress = { running: true, total: 0, done: 0, success: 0, failed: 0, current: '', startedAt: Date.now(), finishedAt: null, lastSummary: progress.lastSummary };
+      try { progress.total = db.allTracks().filter((t) => !t.artist).length; } catch { progress.total = 0; }
       // 批次循环：一直刮到曲库里没有待刮曲目（或达到单次上限），批间缓冲防上游限流
       const batch = 50;
       const maxTotal = Math.max(1, Math.min(Number(options.maxTotal) || 500, 2000));
@@ -277,12 +284,20 @@ async function run(options = {}) {
         async function worker() {
           while (cursor < only.length) {
             const t = only[cursor++];
-            try { results.push({ track: t.track_key, ...(await scrapeOne(t, cfg, dataDir)) }); }
-            catch (e) { results.push({ track: t.track_key, ok: false, error: e.message }); }
+            progress.current = (t.title || t.name || '').slice(0, 40);
+            try {
+              const r = await scrapeOne(t, cfg, dataDir);
+              results.push({ track: t.track_key, ...r });
+              progress.done++; if (r.ok) progress.success++; else progress.failed++;
+            } catch (e) {
+              results.push({ track: t.track_key, ok: false, error: e.message });
+              progress.done++; progress.failed++;
+            }
           }
         }
         await Promise.all(Array.from({ length: Math.min(concurrency, only.length) }, worker));
         total += only.length;
+        progress.total = Math.max(progress.total, progress.done);
         if (total >= maxTotal || only.length < batch) break;
         await new Promise((r) => setTimeout(r, 2500));
       }
@@ -302,8 +317,12 @@ async function run(options = {}) {
     };
   } finally {
     running = false;
+    progress.running = false;
+    progress.finishedAt = Date.now();
+    progress.current = '';
+    progress.lastSummary = { total: progress.total, done: progress.done, success: progress.success, failed: progress.failed, elapsedSec: progress.startedAt ? Math.round((progress.finishedAt - progress.startedAt) / 1000) : 0 };
   }
 }
 
 
-module.exports = { parseName, scrapeOne, listUnscraped, run, isRunning, artistKeyOf, scrapeArtistPhoto, scrapeArtistPhotos };
+module.exports = { parseName, scrapeOne, listUnscraped, run, isRunning, getProgress, artistKeyOf, scrapeArtistPhoto, scrapeArtistPhotos };

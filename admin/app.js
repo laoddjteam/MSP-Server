@@ -47,6 +47,7 @@ async function loadOverview() {
   $('fp').innerHTML = `<code>${esc(fp?.fingerprint || '-')}</code>`;
 }
 async function loadLibrary(q) {
+  try { pollScrape(); } catch { /* ignore */ }
   const [d, sys] = await Promise.all([api('/api/v1/admin/tracks?limit=100' + (q ? '&q=' + encodeURIComponent(q) : '')), api('/api/v1/admin/system')]);
   $('mediaInfo').textContent = '媒体目录：' + d.mediaDir + ' · 目录占用：' + size(sys.disk.total - sys.disk.free);
   $('tracks').innerHTML = d.tracks.map(t => `<tr><td>${esc(t.title || '-')}</td><td>${t.artist ? esc(t.artist) : '<span class="warn">未刮削</span>'}</td><td>${esc(t.album || '-')}</td><td>${Math.round(t.duration || 0)}s</td><td><button class="danger sm" onclick="delTrack('${t.track_key}')">删除</button></td></tr>`).join('') || '<tr><td colspan="5" class="sub">暂无曲目</td></tr>';
@@ -185,11 +186,48 @@ $('scanBtn').onclick = async () => {
   try { const r = await api('/api/v1/library/scan', { method: 'POST' }); msg($('libMsg'), `扫描完成：${r.count} 首`); loadLibrary(); }
   catch (e) { msg($('libMsg'), e.message, false); }
 };
+let scrapePollTimer = null;
+function startScrapePoll() {
+  if (scrapePollTimer) return;
+  $('scrapeProgress').style.display = '';
+  $('scrapeProgress').dataset.wasRunning = '1';
+  scrapePollTimer = setInterval(pollScrape, 2000);
+  pollScrape();
+}
+async function pollScrape() {
+  try {
+    const p = await api('/api/v1/library/scrape/status');
+    $('scrapeProgress').style.display = '';
+    if (p.running) {
+      const pct = p.total ? Math.round(p.done / p.total * 100) : (p.done ? 5 : 0);
+      $('scrapeProgressFill').style.width = pct + '%';
+      const secs = p.startedAt ? Math.round((Date.now() - p.startedAt) / 1000) : 0;
+      $('scrapeProgressText').textContent = `已刮 ${p.done}/${p.total}（成功 ${p.success} · 失败 ${p.failed}）· ${secs}s · 当前: ${p.current || '…'}`;
+      $('scrapeProgress').dataset.wasRunning = '1';
+      return;
+    }
+    clearInterval(scrapePollTimer); scrapePollTimer = null;
+    if ($('scrapeProgress').dataset.wasRunning === '1') {
+      const s = p.lastSummary || p;
+      $('scrapeProgressFill').style.width = '100%';
+      const secs = s.elapsedSec || (p.startedAt && p.finishedAt ? Math.round((p.finishedAt - p.startedAt) / 1000) : 0);
+      $('scrapeProgressText').textContent = `刮削完成：成功 ${s.success} / 失败 ${s.failed}（${secs}s）`;
+      setTimeout(() => { $('scrapeProgress').style.display = 'none'; }, 6000);
+      loadLibrary();
+    } else if (p.lastSummary) {
+      $('scrapeProgressText').textContent = `上次刮削：成功 ${p.lastSummary.success} / 失败 ${p.lastSummary.failed}（${p.lastSummary.elapsedSec || 0}s）`;
+      setTimeout(() => { $('scrapeProgress').style.display = 'none'; }, 6000);
+    } else {
+      $('scrapeProgress').style.display = 'none';
+    }
+    $('scrapeProgress').dataset.wasRunning = '';
+  } catch { /* 网络抖动忽略 */ }
+}
 $('scrapeNowBtn').onclick = async () => {
-  msg($('libMsg'), '后台刮削已启动：标签优先 + 全部刮到完，曲库列表稍后自动更新…');
+  msg($('libMsg'), '');
   try {
     const r = await api('/api/v1/library/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"limit":500}' });
-    if (r.started) { msg($('libMsg'), '后台刮削进行中（每次最多 500 首，一批批刮到完）——完成后曲库自动刷新，可稍后手动点「刷新」查看结果'); setTimeout(() => loadLibrary(), 20000); }
+    if (r.started) { msg($('libMsg'), '后台刮削已启动，实时进度见下方'); startScrapePoll(); }
     else { msg($('libMsg'), `完成：成功 ${r.success} / 失败 ${r.failed}`); loadLibrary(); }
   }
   catch (e) { msg($('libMsg'), e.message, false); }

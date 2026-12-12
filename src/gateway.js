@@ -307,7 +307,7 @@ function createGateway(cfg, secret) {
     }
     if (p === '/api/v1/library/scan' && method === 'POST') {
       if (user.role !== 'owner') return sendJson(res, 403, { error: { code: 'E_FORBIDDEN', message: '需要管理员权限' } });
-      const count = library.scan(cfg.mediaDir);
+      const count = library.scan(cfg.mediaDir, cfg.dataDir);
       broadcast('library:scan-progress', { done: true, count });
       // 后台执行：扫描响应立即返回，刮削异步跑完广播结果
       let scrapeStarted = false;
@@ -354,7 +354,7 @@ function createGateway(cfg, secret) {
 
     const mCover = /^\/api\/v1\/library\/cover\/([0-9a-f]{16})$/.exec(p);
     if (mCover) {
-      const file = library.coverFile(db.getTrack(mCover[1]));
+      const file = library.coverFile(db.getTrack(mCover[1]), cfg.dataDir);
       if (!file || !stream.sendFile(req, res, file, { mime: stream.MIME[path.extname(file).toLowerCase()] || 'image/jpeg', cache: true })) {
         return sendJson(res, 404, { error: { code: 'E_NOT_FOUND', message: '没有封面' } });
       }
@@ -372,7 +372,7 @@ function createGateway(cfg, secret) {
     }
     const mLrc = /^\/api\/v1\/library\/lrc\/([0-9a-f]{16})$/.exec(p);
     if (mLrc) {
-      const file = library.lrcFile(db.getTrack(mLrc[1]));
+      const file = library.lrcFile(db.getTrack(mLrc[1]), cfg.dataDir);
       if (!file || !stream.sendFile(req, res, file, { mime: 'text/plain; charset=utf-8' })) {
         return sendJson(res, 404, { error: { code: 'E_NOT_FOUND', message: '没有歌词' } });
       }

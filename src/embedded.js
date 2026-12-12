@@ -28,18 +28,35 @@ function sidecarBase(track) {
   return String(track.path || '').replace(/\.[^.]+$/, '');
 }
 
+// 产物归档路径：dataDir 有值 → {dataDir}/covers|lyrics/{track_key}{ext}（服务器存储区，不污染音乐目录）；否则退回音频同目录
+function storeFile(track, dataDir, kind, ext) {
+  if (dataDir && track && track.track_key) {
+    const dir = path.join(dataDir, kind === 'lyrics' ? 'lyrics' : 'covers');
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
+    return path.join(dir, track.track_key + ext);
+  }
+  return sidecarBase(track) + ext;
+}
+function existsStored(track, dataDir, kind) {
+  const exts = kind === 'lyrics' ? ['.lrc'] : ['.jpg', '.png'];
+  for (const ext of exts) {
+    const p = storeFile(track, dataDir, kind, ext);
+    if (fs.existsSync(p)) return true;
+  }
+  return false;
+}
+
 /**
  * 提取内嵌封面/歌词写为 sidecar（base.jpg / base.lrc）。
  * 只在 sidecar 缺失时提取；无内嵌或解析失败的路径记入 skip。
  * @returns {Promise<{cover:boolean, lyrics:boolean}>}
  */
-async function extractEmbedded(track) {
+async function extractEmbedded(track, dataDir) {
   const result = { cover: false, lyrics: false };
   if (!track || !track.path || !fs.existsSync(track.path)) return result;
   if (!mmPromise) return result;
-  const base = sidecarBase(track);
-  const needCover = !fs.existsSync(base + '.jpg');
-  const needLyrics = !fs.existsSync(base + '.lrc');
+  const needCover = !existsStored(track, dataDir, 'cover');
+  const needLyrics = !existsStored(track, dataDir, 'lyrics');
   if (!needCover && !needLyrics) return result;
   if (skip.has(track.path)) return result;
   try {
@@ -52,7 +69,7 @@ async function extractEmbedded(track) {
       const buf = pic && pic.data ? Buffer.from(pic.data) : null;
       const fmt = /png/i.test(String((pic && pic.format) || '')) ? '.png' : '.jpg';
       if (buf && buf.length > 1024 && buf.length < 8 * 1024 * 1024) {
-        fs.writeFileSync(base + fmt, buf);
+        fs.writeFileSync(storeFile(track, dataDir, 'cover', fmt), buf);
         result.cover = true;
       }
     }
@@ -63,7 +80,7 @@ async function extractEmbedded(track) {
         .map((l) => (l && typeof l === 'object') ? String(l.text || '') : String(l))
         .filter(Boolean).join('\n').trim();
       if (text.length > 8 && !text.includes('[object Object]')) {
-        fs.writeFileSync(base + '.lrc', text, 'utf8');
+        fs.writeFileSync(storeFile(track, dataDir, 'lyrics', '.lrc'), text, 'utf8');
         result.lyrics = true;
       }
     }
@@ -75,17 +92,16 @@ async function extractEmbedded(track) {
 }
 
 /** 扫描后台流水线：对缺 sidecar 的曲目批量提取（串行，避免 IO 风暴） */
-async function backfillEmbedded(rows) {
+async function backfillEmbedded(rows, dataDir) {
   const todo = (rows || []).filter((r) => {
     if (!r.path || !fs.existsSync(r.path) || skip.has(r.path)) return false;
-    const base = sidecarBase(r);
-    return !fs.existsSync(base + '.jpg') || !fs.existsSync(base + '.lrc');
+    return !existsStored(r, dataDir, 'cover') || !existsStored(r, dataDir, 'lyrics');
   });
   if (!todo.length || !mmPromise) return;
   console.log('[embedded] 后台提取内嵌封面/歌词：' + todo.length + ' 首');
   let ok = 0;
   for (const r of todo) {
-    const res = await extractEmbedded(r);
+    const res = await extractEmbedded(r, dataDir);
     if (res.cover || res.lyrics) ok++;
   }
   console.log('[embedded] 内嵌提取完成：' + ok + ' 首有收获');

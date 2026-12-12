@@ -25,7 +25,7 @@ function walk(dir, out = []) {
   return out;
 }
 
-function scan(mediaDir) {
+function scan(mediaDir, dataDir) {
   const files = walk(mediaDir);
   // 读取已有元数据，按「路径」匹配：文件被整理进专属文件夹后路径变了，
   // 但仍复用旧 track_key，保证元数据/收藏/播放记录不丢失。
@@ -66,7 +66,7 @@ function scan(mediaDir) {
   // 内嵌封面/歌词提取：用户 Mp3tag 精修的内容优先落为 sidecar（后台串行）
   try {
     const { backfillEmbedded } = require('./embedded');
-    backfillEmbedded(rows).catch((e) => console.warn('[embedded] 后台提取失败:', e.message));
+    backfillEmbedded(rows, dataDir).catch((e) => console.warn('[embedded] 后台提取失败:', e.message));
   } catch { /* music-metadata 未安装时静默跳过 */ }
   return rows.length;
 }
@@ -163,7 +163,16 @@ function organize(track) {
   }
 }
 
-function sidecar(track, exts) {
+function sidecar(track, exts, dataDir) {
+  // 新位置优先：{dataDir}/covers|lyrics/{track_key}{ext}（服务器存储区，不污染用户音乐目录）
+  if (dataDir && track && track.track_key) {
+    const sub = exts[0] === '.lrc' ? 'lyrics' : 'covers';
+    for (const ext of exts) {
+      const p = path.join(dataDir, sub, track.track_key + ext);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  // 兼容旧位置：音频同目录 sidecar（历史刮削产物/用户手放的）
   if (!track || !track.path) return '';
   const base = track.path.slice(0, track.path.length - path.extname(track.path).length);
   for (const ext of exts) {
@@ -173,7 +182,18 @@ function sidecar(track, exts) {
   return '';
 }
 
-function coverFile(track) { return sidecar(track, ['.jpg', '.jpeg', '.png', '.webp']); }
-function lrcFile(track) { return sidecar(track, ['.lrc']); }
+// 写入路径：dataDir 有值时归档到服务器存储区（covers/lyrics 子目录，按 track_key 命名），否则退回音频同目录
+function storePath(track, dataDir, kind, ext) {
+  if (dataDir && track && track.track_key) {
+    const dir = path.join(dataDir, kind === 'lyrics' ? 'lyrics' : 'covers');
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
+    return path.join(dir, track.track_key + ext);
+  }
+  const base = String(track.path || '').replace(/\.[^.]+$/, '');
+  return base + ext;
+}
 
-module.exports = { scan, organize, trackIdOf, coverFile, lrcFile, AUDIO_EXT };
+function coverFile(track, dataDir) { return sidecar(track, ['.jpg', '.jpeg', '.png', '.webp'], dataDir); }
+function lrcFile(track, dataDir) { return sidecar(track, ['.lrc'], dataDir); }
+
+module.exports = { scan, organize, trackIdOf, coverFile, lrcFile, storePath, AUDIO_EXT };

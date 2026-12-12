@@ -106,7 +106,7 @@ async function readTrackTags(track) {
   } catch { return {}; }
 }
 
-async function scrapeOne(track, cfg) {
+async function scrapeOne(track, cfg, dataDir) {
   // 完全套用客户端 getFullSongInfo 的关键词逻辑：标签优先，文件名解析兜底并作为备选关键词
   const fn = parseName(track.name || track.title || path.basename(track.path || ''));
   const tags = await readTrackTags(track);
@@ -142,7 +142,7 @@ async function scrapeOne(track, cfg) {
   let embedded = { cover: false, lyrics: false };
   try {
     const embeddedMod = require('./embedded');
-    embedded = await embeddedMod.extractEmbedded(track);
+    embedded = await embeddedMod.extractEmbedded(track, dataDir);
   } catch { /* music-metadata 未安装时跳过 */ }
   const update = {
     track_key: track.track_key,
@@ -155,12 +155,14 @@ async function scrapeOne(track, cfg) {
   };
   db.upsertTracks([update]);
 
-  // 侧车文件：封面与歌词写到音乐同目录
+  // 侧车文件：统一归档到服务器存储区（dataDir/covers|lyrics），不污染用户音乐目录
   let cover = false, lyric = false;
-  const base = String(track.path || '').replace(/\.[^.]+$/, '');
+  const libraryMod = require('./library');
+  const coverSidecar = libraryMod.coverFile(track, dataDir);
+  const lrcSidecar = libraryMod.lrcFile(track, dataDir);
   // 已有侧车（内嵌提取的/之前刮的/用户手放的）一律视为最终结果，绝不覆盖
-  const hasCoverSidecar = fs.existsSync(base + '.jpg') || fs.existsSync(base + '.png');
-  const hasLrcSidecar = fs.existsSync(base + '.lrc');
+  const hasCoverSidecar = !!coverSidecar;
+  const hasLrcSidecar = !!lrcSidecar;
   if (cfg.cover) {
     // 封面优先级：已有侧车 → 内嵌 → 本地图片文件（Cover.jpg 等）→ 网络下载
     if (hasCoverSidecar) cover = true;
@@ -168,18 +170,18 @@ async function scrapeOne(track, cfg) {
     if (!cover) {
       const localCover = findLocalCover(track.path);
       if (localCover && !hasCoverSidecar) {
-        try { fs.copyFileSync(localCover, base + '.jpg'); cover = true; } catch { /* ignore */ }
+        try { fs.copyFileSync(localCover, libraryMod.storePath(track, dataDir, 'cover', '.jpg')); cover = true; } catch { /* ignore */ }
       }
     }
   }
   if (cfg.cover && !cover && row.cover) {
     try {
-      if (fs.existsSync(base + '.jpg')) { cover = true; } // 双保险：并发窗口内已被其他来源写好则不覆盖
+      if (hasCoverSidecar || fs.existsSync(libraryMod.storePath(track, dataDir, 'cover', '.jpg'))) { cover = true; } // 双保险：并发窗口内已被其他来源写好则不覆盖
       else {
         const resp = await fetch(String(row.cover).replace(/^http:/, 'https:'), { signal: AbortSignal.timeout(8000) });
         if (resp.ok) {
           const buf = Buffer.from(await resp.arrayBuffer());
-          if (buf.length < 5 * 1024 * 1024) { fs.writeFileSync(base + '.jpg', buf); cover = true; }
+          if (buf.length < 5 * 1024 * 1024) { fs.writeFileSync(libraryMod.storePath(track, dataDir, 'cover', '.jpg'), buf); cover = true; }
         }
       }
     } catch { /* ignore */ }
@@ -196,7 +198,7 @@ async function scrapeOne(track, cfg) {
       try {
         const lr = await broker.lyrics(best.provider, String(row.id || ''));
         const text = lr && (lr.syncedLyrics || lr.lyrics || lr.plainLyrics);
-        if (text) { fs.writeFileSync(base + '.lrc', String(text), 'utf8'); lyric = true; }
+        if (text) { fs.writeFileSync(libraryMod.storePath(track, dataDir, 'lyrics', '.lrc'), String(text), 'utf8'); lyric = true; }
       } catch { /* ignore */ }
     }
   }
@@ -261,7 +263,7 @@ async function run(options = {}) {
     if (options.trackKey) {
       const t = db.getTrack(options.trackKey);
       if (!t) return { ok: false, reason: 'not_found' };
-      results.push({ track: t.track_key, ...(await scrapeOne(t, cfg)) });
+      results.push({ track: t.track_key, ...(await scrapeOne(t, cfg, dataDir)) });
     } else {
       // 批次循环：一直刮到曲库里没有待刮曲目（或达到单次上限），批间缓冲防上游限流
       const batch = 50;
@@ -275,7 +277,7 @@ async function run(options = {}) {
         async function worker() {
           while (cursor < only.length) {
             const t = only[cursor++];
-            try { results.push({ track: t.track_key, ...(await scrapeOne(t, cfg)) }); }
+            try { results.push({ track: t.track_key, ...(await scrapeOne(t, cfg, dataDir)) }); }
             catch (e) { results.push({ track: t.track_key, ok: false, error: e.message }); }
           }
         }

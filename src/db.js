@@ -377,7 +377,7 @@ function publicTrack(row) {
 }
 
 function listTracks({ limit = 100, cursor = '', q = '' } = {}) {
-  const lim = Math.min(200, Math.max(1, Number(limit) || 100));
+  const lim = Math.min(1000, Math.max(1, Number(limit) || 100));
   const rows = q
     ? db.prepare(`SELECT * FROM tracks WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
                   ORDER BY track_key LIMIT ?`).all(`%${q}%`, `%${q}%`, `%${q}%`, lim)

@@ -48,7 +48,7 @@ async function loadOverview() {
 }
 async function loadLibrary(q) {
   try { pollScrape(); } catch { /* ignore */ }
-  const [d, sys] = await Promise.all([api('/api/v1/admin/tracks?limit=100' + (q ? '&q=' + encodeURIComponent(q) : '')), api('/api/v1/admin/system')]);
+  const [d, sys] = await Promise.all([api('/api/v1/admin/tracks?limit=1000' + (q ? '&q=' + encodeURIComponent(q) : '')), api('/api/v1/admin/system')]);
   $('mediaInfo').textContent = '媒体目录：' + d.mediaDir + ' · 目录占用：' + size(sys.disk.total - sys.disk.free);
   $('tracks').innerHTML = d.tracks.map(t => `<tr><td>${esc(t.title || '-')}</td><td>${t.artist ? esc(t.artist) : '<span class="warn">未刮削</span>'}</td><td>${esc(t.album || '-')}</td><td>${Math.round(t.duration || 0)}s</td><td><button class="danger sm" onclick="delTrack('${t.track_key}')">删除</button></td></tr>`).join('') || '<tr><td colspan="5" class="sub">暂无曲目</td></tr>';
   $('trackCount').textContent = `显示 ${d.tracks.length} 首（最多 100）`;

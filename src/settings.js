@@ -53,6 +53,7 @@ function scrape() {
     lyrics: bool('scrapeLyrics', true),
     concurrency: Math.max(1, Math.min(num('scrapeConcurrency', 4), 16)),
     autoOnScan: bool('scrapeAutoOnScan', false),
+    organize: bool('scrapeOrganize', false),
   };
 }
 
@@ -60,7 +61,7 @@ function setScrape(body) {
   // 外部用短字段名（enabled/sources/...），内部存带 scrape 前缀的键
   const map = {
     enabled: 'scrapeEnabled', sources: 'scrapeSources', cover: 'scrapeCover',
-    lyrics: 'scrapeLyrics', concurrency: 'scrapeConcurrency', autoOnScan: 'scrapeAutoOnScan',
+    lyrics: 'scrapeLyrics', concurrency: 'scrapeConcurrency', autoOnScan: 'scrapeAutoOnScan', organize: 'scrapeOrganize',
   };
   for (const [field, key] of Object.entries(map)) {
     if (Object.prototype.hasOwnProperty.call(body, field)) {

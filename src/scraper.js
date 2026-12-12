@@ -135,9 +135,9 @@ async function scrapeOne(track, cfg, dataDir) {
   if (!best || best.score < 40) return { ok: false, reason: 'no_match' };
 
   const row = best.row;
-  // 整理进专属文件夹：<目录>/<歌曲全名>/（音频+封面+歌词都放里面），track_key 不变
+  // 整理进专属文件夹：默认关闭（绝不移动用户的音乐文件），管理台可开启
   const library = require('./library');
-  track = library.organize(track);
+  if (cfg.organize) track = library.organize(track);
   // 内嵌元数据最高优先级：用户 Mp3tag 精修的内嵌封面/歌词先落 sidecar
   let embedded = { cover: false, lyrics: false };
   try {

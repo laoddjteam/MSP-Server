@@ -460,6 +460,7 @@ module.exports = {
       db.prepare('UPDATE play_history SET track_key = ? WHERE track_key = ?').run(toKey, fromKey);
     } catch { /* ignore */ }
   },
+  setAlbum: (key, album) => { try { db.prepare('UPDATE tracks SET album = ? WHERE track_key = ?').run(album, key); } catch { /* ignore */ } },
   updateTrackPath: (key, p) => { try { db.prepare('UPDATE tracks SET path = ?, folder = ? WHERE track_key = ?').run(p, require('path').dirname(p), key); } catch { /* ignore */ } },
   updateDurations: (list) => {
     const st = db.prepare('UPDATE tracks SET duration = ? WHERE track_key = ?');

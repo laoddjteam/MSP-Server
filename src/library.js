@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const db = require('./db');
 
-const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.wma', '.ape', '.aiff', '.aif']);
+const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.wma', '.ape', '.aiff', '.aif', '.dsf', '.dff']);
 
 function trackIdOf(p) {
   return crypto.createHash('md5').update(String(p)).digest('hex').slice(0, 16);

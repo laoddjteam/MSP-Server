@@ -109,6 +109,12 @@ async function scrapeOne(track, cfg) {
   // 整理进专属文件夹：<目录>/<歌曲全名>/（音频+封面+歌词都放里面），track_key 不变
   const library = require('./library');
   track = library.organize(track);
+  // 内嵌元数据最高优先级：用户 Mp3tag 精修的内嵌封面/歌词先落 sidecar
+  let embedded = { cover: false, lyrics: false };
+  try {
+    const embeddedMod = require('./embedded');
+    embedded = await embeddedMod.extractEmbedded(track);
+  } catch { /* music-metadata 未安装时跳过 */ }
   const update = {
     track_key: track.track_key,
     path: track.path, folder: track.folder, name: track.name, ext: track.ext,
@@ -124,10 +130,13 @@ async function scrapeOne(track, cfg) {
   let cover = false, lyric = false;
   const base = String(track.path || '').replace(/\.[^.]+$/, '');
   if (cfg.cover) {
-    // 本地封面优先：用户自己放的专辑图（Cover.jpg 等，含上级专辑目录）直接采用
-    const localCover = findLocalCover(track.path);
-    if (localCover && !fs.existsSync(base + '.jpg')) {
-      try { fs.copyFileSync(localCover, base + '.jpg'); cover = true; } catch { /* ignore */ }
+    // 封面优先级：内嵌 → 本地图片文件（Cover.jpg 等，含上级专辑目录）→ 网络下载
+    if (embedded.cover) cover = true;
+    if (!cover) {
+      const localCover = findLocalCover(track.path);
+      if (localCover && !fs.existsSync(base + '.jpg')) {
+        try { fs.copyFileSync(localCover, base + '.jpg'); cover = true; } catch { /* ignore */ }
+      }
     }
   }
   if (cfg.cover && !cover && row.cover) {
@@ -140,9 +149,12 @@ async function scrapeOne(track, cfg) {
     } catch { /* ignore */ }
   }
   if (cfg.lyrics) {
-    // 本地歌词优先，永久保存在本地
-    const local = require('./lyrics');
-    lyric = local.apply(track);
+    // 歌词优先级：内嵌 → 本地歌词文件 → 网络下载
+    if (embedded.lyrics) lyric = true;
+    if (!lyric) {
+      const local = require('./lyrics');
+      lyric = local.apply(track);
+    }
     if (!lyric) {
       try {
         const lr = await broker.lyrics(best.provider, String(row.id || ''));

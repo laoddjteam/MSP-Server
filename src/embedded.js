@@ -1,0 +1,91 @@
+'use strict';
+
+// embedded.js — 音频文件内嵌元数据提取（封面 + 歌词）
+// 用户用 Mp3tag 等工具精修过的内嵌封面/歌词优先于网络刮削。
+// 依赖 music-metadata（服务器 app 目录 npm install music-metadata），纯 JS 无外部二进制。
+
+const fs = require('fs');
+const path = require('path');
+
+// CJS 入口加载 ESM 包（v10），失败时置 null（本地开发环境未装依赖也能跑扫描）
+let mmPromise = null;
+try {
+  const mmRaw = require('music-metadata');
+  mmPromise = (async () => {
+    if (mmRaw && typeof mmRaw.loadMusicMetadata === 'function') {
+      const mod = await mmRaw.loadMusicMetadata();
+      return mod.parseFile ? mod : (mod.default && mod.default.parseFile ? mod.default : mod);
+    }
+    if (mmRaw && typeof mmRaw.parseFile === 'function') return mmRaw;
+    return mmRaw;
+  })();
+} catch { mmPromise = null; }
+
+// 提取失败/无内嵌记忆：避免每次扫描重复全量解析
+const skip = new Set();
+
+function sidecarBase(track) {
+  return String(track.path || '').replace(/\.[^.]+$/, '');
+}
+
+/**
+ * 提取内嵌封面/歌词写为 sidecar（base.jpg / base.lrc）。
+ * 只在 sidecar 缺失时提取；无内嵌或解析失败的路径记入 skip。
+ * @returns {Promise<{cover:boolean, lyrics:boolean}>}
+ */
+async function extractEmbedded(track) {
+  const result = { cover: false, lyrics: false };
+  if (!track || !track.path || !fs.existsSync(track.path)) return result;
+  if (!mmPromise) return result;
+  const base = sidecarBase(track);
+  const needCover = !fs.existsSync(base + '.jpg');
+  const needLyrics = !fs.existsSync(base + '.lrc');
+  if (!needCover && !needLyrics) return result;
+  if (skip.has(track.path)) return result;
+  try {
+    const mm = await mmPromise;
+    const meta = await mm.parseFile(track.path, { duration: false });
+    const common = meta.common || {};
+    // 内嵌封面：优先 Front Cover
+    if (needCover && Array.isArray(common.picture) && common.picture.length) {
+      const pic = common.picture.find((p) => /front/i.test(String(p.type || ''))) || common.picture[0];
+      const buf = pic && pic.data ? Buffer.from(pic.data) : null;
+      const fmt = /png/i.test(String((pic && pic.format) || '')) ? '.png' : '.jpg';
+      if (buf && buf.length > 1024 && buf.length < 8 * 1024 * 1024) {
+        fs.writeFileSync(base + fmt, buf);
+        result.cover = true;
+      }
+    }
+    // 内嵌歌词：USLT/SYLT → common.lyrics（LRC 时间轴文本原样保留）
+    if (needLyrics && Array.isArray(common.lyrics) && common.lyrics.length) {
+      const text = String(common.lyrics.join('\n') || '').trim();
+      if (text.length > 8) {
+        fs.writeFileSync(base + '.lrc', text, 'utf8');
+        result.lyrics = true;
+      }
+    }
+    if (!result.cover && !result.lyrics) skip.add(track.path);
+  } catch {
+    skip.add(track.path);
+  }
+  return result;
+}
+
+/** 扫描后台流水线：对缺 sidecar 的曲目批量提取（串行，避免 IO 风暴） */
+async function backfillEmbedded(rows) {
+  const todo = (rows || []).filter((r) => {
+    if (!r.path || !fs.existsSync(r.path) || skip.has(r.path)) return false;
+    const base = sidecarBase(r);
+    return !fs.existsSync(base + '.jpg') || !fs.existsSync(base + '.lrc');
+  });
+  if (!todo.length || !mmPromise) return;
+  console.log('[embedded] 后台提取内嵌封面/歌词：' + todo.length + ' 首');
+  let ok = 0;
+  for (const r of todo) {
+    const res = await extractEmbedded(r);
+    if (res.cover || res.lyrics) ok++;
+  }
+  console.log('[embedded] 内嵌提取完成：' + ok + ' 首有收获');
+}
+
+module.exports = { extractEmbedded, backfillEmbedded, sidecarBase };

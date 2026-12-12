@@ -61,6 +61,11 @@ function scan(mediaDir) {
   } catch {}
   // 无 ID3 标签的文件拿不到时长（列表显示 --:--）：后台用 ffprobe 逐个补齐，不阻塞扫描响应
   backfillDurations(rows);
+  // 内嵌封面/歌词提取：用户 Mp3tag 精修的内容优先落为 sidecar（后台串行）
+  try {
+    const { backfillEmbedded } = require('./embedded');
+    backfillEmbedded(rows).catch((e) => console.warn('[embedded] 后台提取失败:', e.message));
+  } catch { /* music-metadata 未安装时静默跳过 */ }
   return rows.length;
 }
 

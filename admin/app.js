@@ -211,12 +211,14 @@ async function pollScrape() {
       const s = p.lastSummary || p;
       $('scrapeProgressFill').style.width = '100%';
       const secs = s.elapsedSec || (p.startedAt && p.finishedAt ? Math.round((p.finishedAt - p.startedAt) / 1000) : 0);
-      $('scrapeProgressText').textContent = `刮削完成：成功 ${s.success} / 失败 ${s.failed}（${secs}s）`;
-      setTimeout(() => { $('scrapeProgress').style.display = 'none'; }, 6000);
+      let text = `刮削完成：成功 ${s.success} / 失败 ${s.failed}（${secs}s）`;
+      if (s.failures && s.failures.length) text += '\n失败明细：\n' + s.failures.map((f) => `· 《${f.title}》${f.reason}`).join('\n');
+      $('scrapeProgressText').textContent = text;
       loadLibrary();
     } else if (p.lastSummary) {
-      $('scrapeProgressText').textContent = `上次刮削：成功 ${p.lastSummary.success} / 失败 ${p.lastSummary.failed}（${p.lastSummary.elapsedSec || 0}s）`;
-      setTimeout(() => { $('scrapeProgress').style.display = 'none'; }, 6000);
+      let text = `上次刮削：成功 ${p.lastSummary.success} / 失败 ${p.lastSummary.failed}（${p.lastSummary.elapsedSec || 0}s）`;
+      if (p.lastSummary.failures && p.lastSummary.failures.length) text += '\n失败明细：\n' + p.lastSummary.failures.map((f) => `· 《${f.title}》${f.reason}`).join('\n');
+      $('scrapeProgressText').textContent = text;
     } else {
       $('scrapeProgress').style.display = 'none';
     }

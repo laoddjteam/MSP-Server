@@ -320,7 +320,14 @@ async function run(options = {}) {
     progress.running = false;
     progress.finishedAt = Date.now();
     progress.current = '';
-    progress.lastSummary = { total: progress.total, done: progress.done, success: progress.success, failed: progress.failed, elapsedSec: progress.startedAt ? Math.round((progress.finishedAt - progress.startedAt) / 1000) : 0 };
+    progress.lastSummary = {
+      total: progress.total, done: progress.done, success: progress.success, failed: progress.failed,
+      elapsedSec: progress.startedAt ? Math.round((progress.finishedAt - progress.startedAt) / 1000) : 0,
+      failures: results.filter((r) => !r.ok).slice(-30).map((r) => {
+        const t = db.getTrack(r.track) || {};
+        return { title: String(t.title || t.name || '').slice(0, 50), reason: String(r.reason || r.error || '未知').slice(0, 80) };
+      }),
+    };
   }
 }
 

@@ -158,28 +158,36 @@ async function scrapeOne(track, cfg) {
   // 侧车文件：封面与歌词写到音乐同目录
   let cover = false, lyric = false;
   const base = String(track.path || '').replace(/\.[^.]+$/, '');
+  // 已有侧车（内嵌提取的/之前刮的/用户手放的）一律视为最终结果，绝不覆盖
+  const hasCoverSidecar = fs.existsSync(base + '.jpg') || fs.existsSync(base + '.png');
+  const hasLrcSidecar = fs.existsSync(base + '.lrc');
   if (cfg.cover) {
-    // 封面优先级：内嵌 → 本地图片文件（Cover.jpg 等，含上级专辑目录）→ 网络下载
-    if (embedded.cover) cover = true;
+    // 封面优先级：已有侧车 → 内嵌 → 本地图片文件（Cover.jpg 等）→ 网络下载
+    if (hasCoverSidecar) cover = true;
+    if (!cover && embedded.cover) cover = true;
     if (!cover) {
       const localCover = findLocalCover(track.path);
-      if (localCover && !fs.existsSync(base + '.jpg')) {
+      if (localCover && !hasCoverSidecar) {
         try { fs.copyFileSync(localCover, base + '.jpg'); cover = true; } catch { /* ignore */ }
       }
     }
   }
   if (cfg.cover && !cover && row.cover) {
     try {
-      const resp = await fetch(String(row.cover).replace(/^http:/, 'https:'), { signal: AbortSignal.timeout(8000) });
-      if (resp.ok) {
-        const buf = Buffer.from(await resp.arrayBuffer());
-        if (buf.length < 5 * 1024 * 1024) { fs.writeFileSync(base + '.jpg', buf); cover = true; }
+      if (fs.existsSync(base + '.jpg')) { cover = true; } // 双保险：并发窗口内已被其他来源写好则不覆盖
+      else {
+        const resp = await fetch(String(row.cover).replace(/^http:/, 'https:'), { signal: AbortSignal.timeout(8000) });
+        if (resp.ok) {
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length < 5 * 1024 * 1024) { fs.writeFileSync(base + '.jpg', buf); cover = true; }
+        }
       }
     } catch { /* ignore */ }
   }
   if (cfg.lyrics) {
-    // 歌词优先级：内嵌 → 本地歌词文件 → 网络下载
-    if (embedded.lyrics) lyric = true;
+    // 歌词优先级：已有侧车（绝不覆盖）→ 内嵌 → 本地歌词文件 → 网络下载
+    if (hasLrcSidecar) lyric = true;
+    if (!lyric && embedded.lyrics) lyric = true;
     if (!lyric) {
       const local = require('./lyrics');
       lyric = local.apply(track);

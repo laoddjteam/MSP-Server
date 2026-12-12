@@ -454,5 +454,9 @@ module.exports = {
   upsertTracks, trackCount, listTracks, getTrack, publicTrack,
   allTracks: () => db.prepare('SELECT * FROM tracks').all(),
   pruneTracks: (keys) => keys.forEach(deleteTrack),
+  updateDurations: (list) => {
+    const st = db.prepare('UPDATE tracks SET duration = ? WHERE track_key = ?');
+    for (const it of list) { try { st.run(Math.round(it.duration), it.track_key); } catch { /* ignore */ } }
+  },
   addFavorite, removeFavorite, listFavorites, addHistory, listHistory, writeAudit,
 };

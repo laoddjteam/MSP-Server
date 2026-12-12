@@ -51,7 +51,7 @@ function scrape() {
     sources: String(db.getSetting('scrapeSources') || 'qq,netease,kugou,bilibili'),
     cover: bool('scrapeCover', true),
     lyrics: bool('scrapeLyrics', true),
-    concurrency: Math.max(1, Math.min(num('scrapeConcurrency', 2), 8)),
+    concurrency: Math.max(1, Math.min(num('scrapeConcurrency', 4), 16)),
     autoOnScan: bool('scrapeAutoOnScan', false),
   };
 }

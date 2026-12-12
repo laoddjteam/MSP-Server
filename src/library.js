@@ -59,7 +59,56 @@ function scan(mediaDir) {
       console.log('[library] 清理失效曲目记录 ' + gone.length + ' 条');
     }
   } catch {}
+  // 无 ID3 标签的文件拿不到时长（列表显示 --:--）：后台用 ffprobe 逐个补齐，不阻塞扫描响应
+  backfillDurations(rows);
   return rows.length;
+}
+
+// ── ffprobe 后台补时长 ──
+const { spawn, spawnSync } = require('child_process');
+const ffprobeFail = new Set();
+let ffprobePathCache = null;
+function ffprobePath() {
+  if (ffprobePathCache !== null) return ffprobePathCache;
+  for (const c of ['/usr/bin/ffprobe', '/usr/local/bin/ffprobe']) {
+    try { if (fs.existsSync(c)) { ffprobePathCache = c; return c; } } catch { /* ignore */ }
+  }
+  try { if (spawnSync('ffprobe', ['-version'], { timeout: 5000 }).status === 0) { ffprobePathCache = 'ffprobe'; return 'ffprobe'; } } catch { /* ignore */ }
+  ffprobePathCache = '';
+  return '';
+}
+function probeDuration(file) {
+  return new Promise((resolve) => {
+    const ff = ffprobePath();
+    if (!ff) return resolve(null);
+    let done = false;
+    const timer = setTimeout(() => { if (!done) { done = true; try { child.kill(); } catch {} resolve(null); } }, 15000);
+    const child = spawn(ff, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nk=1:nw=1', file], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    child.stdout.on('data', (c) => { out += c.toString(); });
+    child.on('close', () => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      const v = parseFloat(out.trim());
+      resolve(Number.isFinite(v) && v > 0 ? v : null);
+    });
+    child.on('error', () => { if (!done) { done = true; clearTimeout(timer); resolve(null); } });
+  });
+}
+async function backfillDurations(rows) {
+  if (!ffprobePath()) return;
+  const todo = rows.filter((r) => !r.duration && r.path && fs.existsSync(r.path) && !ffprobeFail.has(r.path)).slice(0, 500);
+  if (!todo.length) return;
+  console.log('[library] ffprobe 后台补时长：' + todo.length + ' 首');
+  const updates = [];
+  for (const r of todo) {
+    const d = await probeDuration(r.path);
+    if (d) updates.push({ track_key: r.track_key, duration: d });
+    else ffprobeFail.add(r.path);
+  }
+  if (updates.length) {
+    try { db.updateDurations(updates); console.log('[library] 已补时长 ' + updates.length + ' 首'); } catch (e) { console.warn('[library] 补时长失败:', e.message); }
+  }
 }
 
 // 把一首歌整理进专属文件夹：<所在目录>/<歌曲全名>/<歌曲全名>.<ext>

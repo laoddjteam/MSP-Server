@@ -70,6 +70,21 @@ function scoreMatch(track, row) {
   return best;
 }
 
+// 本地封面优先：歌曲所在目录与上级（专辑根）里的专辑图片（用户自放 Cover.jpg 等）
+function findLocalCover(trackPath) {
+  try {
+    const dir = path.dirname(trackPath);
+    const re = /^(cover|folder|front|album|poster)\.(jpe?g|png|webp)$/i;
+    for (const d of [dir, path.dirname(dir)]) {
+      let names = [];
+      try { names = fs.readdirSync(d); } catch { continue; }
+      const hit = names.find((n) => re.test(n) && !n.startsWith('.'));
+      if (hit) return path.join(d, hit);
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 async function scrapeOne(track, cfg) {
   const q = parseName(track.name || track.title || path.basename(track.path || ''));
   const keyword = [q.artist, q.title].filter(Boolean).join(' ');
@@ -77,18 +92,17 @@ async function scrapeOne(track, cfg) {
 
   const sources = String(cfg.sources || 'qq,netease').split(',').map((s) => s.trim()).filter(Boolean)
     .map((s) => ({ musicbrainz: 'netease', lrclib: 'netease' }[s] || s)); // 过滤不支持的源名
+  // 全源并行搜索：单首耗时 = 最慢源而非各源之和（提速 3-4 倍）
+  const valid = sources.filter((provider) => broker.SUPPORTED.includes(provider));
+  const settled = await Promise.allSettled(valid.map((provider) => broker.search(provider, keyword, 8)));
   let best = null;
-  for (const provider of sources) {
-    if (!broker.SUPPORTED.includes(provider)) continue;
-    try {
-      const rows = await broker.search(provider, keyword, 8);
-      for (const row of rows) {
-        const sc = scoreMatch(q, row);
-        if (!best || sc > best.score) best = { row, score: sc, provider };
-      }
-      if (best && best.score >= 90) break; // 已足够匹配
-    } catch { /* 单源失败继续 */ }
-  }
+  settled.forEach((r, i) => {
+    if (r.status !== 'fulfilled' || !Array.isArray(r.value)) return;
+    for (const row of r.value) {
+      const sc = scoreMatch(q, row);
+      if (!best || sc > best.score) best = { row, score: sc, provider: valid[i] };
+    }
+  });
   if (!best || best.score < 40) return { ok: false, reason: 'no_match' };
 
   const row = best.row;
@@ -109,7 +123,14 @@ async function scrapeOne(track, cfg) {
   // 侧车文件：封面与歌词写到音乐同目录
   let cover = false, lyric = false;
   const base = String(track.path || '').replace(/\.[^.]+$/, '');
-  if (cfg.cover && row.cover) {
+  if (cfg.cover) {
+    // 本地封面优先：用户自己放的专辑图（Cover.jpg 等，含上级专辑目录）直接采用
+    const localCover = findLocalCover(track.path);
+    if (localCover && !fs.existsSync(base + '.jpg')) {
+      try { fs.copyFileSync(localCover, base + '.jpg'); cover = true; } catch { /* ignore */ }
+    }
+  }
+  if (cfg.cover && !cover && row.cover) {
     try {
       const resp = await fetch(String(row.cover).replace(/^http:/, 'https:'), { signal: AbortSignal.timeout(8000) });
       if (resp.ok) {

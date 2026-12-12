@@ -27,6 +27,17 @@ function parseName(name) {
   return { artist: '', title: s, alt: null };
 }
 
+// 关键词清洗：去曲号前缀（"005-"）、去括号/方括号注释段——提高日文/特殊命名命中率
+function cleanKeyword(kw) {
+  return String(kw || '')
+    .replace(/^\s*\d{1,4}\s*[-_.．]\s*/, '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/【[^】]*】/g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 // ── 匹配算法：从客户端 main.js 移植（归一化 + Dice 二元组相似度）──
 function normalizeText(s) {
   return String(s || '')
@@ -123,15 +134,28 @@ async function scrapeOne(track, cfg, dataDir) {
     .map((s) => ({ musicbrainz: 'netease', lrclib: 'netease' }[s] || s)); // 过滤不支持的源名
   // 全源并行搜索：单首耗时 = 最慢源而非各源之和（提速 3-4 倍）
   const valid = sources.filter((provider) => broker.SUPPORTED.includes(provider));
-  const settled = await Promise.allSettled(valid.map((provider) => broker.search(provider, keyword, 8)));
-  let best = null;
-  settled.forEach((r, i) => {
-    if (r.status !== 'fulfilled' || !Array.isArray(r.value)) return;
-    for (const row of r.value) {
-      const sc = scoreMatch(q, row);
-      if (!best || sc > best.score) best = { row, score: sc, provider: valid[i] };
+  async function searchAll(kw) {
+    const settled = await Promise.allSettled(valid.map((provider) => broker.search(provider, kw, 8)));
+    let best = null;
+    settled.forEach((r, i) => {
+      if (r.status !== 'fulfilled' || !Array.isArray(r.value)) return;
+      for (const row of r.value) {
+        const sc = scoreMatch(q, row);
+        if (!best || sc > best.score) best = { row, score: sc, provider: valid[i] };
+      }
+    });
+    return best;
+  }
+  let best = await searchAll(keyword);
+  // 首搜失败：用清洗后的简化关键词重试（去曲号/括号注释）
+  if ((!best || best.score < 40)) {
+    const cleanTitle = cleanKeyword(q.title || '');
+    const altKw = [q.artist, cleanTitle].filter(Boolean).join(' ').trim();
+    if (altKw && altKw !== keyword) {
+      best = await searchAll(altKw);
+      if (best) best.cleaned = true;
     }
-  });
+  }
   if (!best || best.score < 40) return { ok: false, reason: 'no_match' };
 
   const row = best.row;
@@ -147,9 +171,10 @@ async function scrapeOne(track, cfg, dataDir) {
   const update = {
     track_key: track.track_key,
     path: track.path, folder: track.folder, name: track.name, ext: track.ext,
-    title: String(row.title || row.name || q.title).slice(0, 300),
-    artist: String(row.artist || q.artist).slice(0, 300),
-    album: String(row.album || '').slice(0, 300),
+    // 用户标签优先：标签里已有的 title/artist/album 不被网络结果覆盖（刮取只为缺失字段补信息）
+    title: tags.title || String(row.title || row.name || q.title).slice(0, 300),
+    artist: tags.artist || String(row.artist || q.artist).slice(0, 300),
+    album: tags.album || String(row.album || '').slice(0, 300),
     duration: Number(row.duration || track.duration || 0),
     size: track.size || 0, mtime: track.mtime || 0,
   };

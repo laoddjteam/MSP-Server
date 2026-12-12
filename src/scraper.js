@@ -192,7 +192,7 @@ async function scrapeOne(track, cfg, dataDir) {
     if (!lyric && embedded.lyrics) lyric = true;
     if (!lyric) {
       const local = require('./lyrics');
-      lyric = local.apply(track);
+      lyric = local.apply(track, dataDir);
     }
     if (!lyric) {
       try {

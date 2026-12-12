@@ -50,9 +50,14 @@ function scan(dir) {
 }
 
 // 为曲目匹配本地歌词并写入 sidecar
-function apply(track) {
+function apply(track, dataDir) {
   const base = String(track.path || '').replace(/\.[^.]+$/, '');
-  const dest = base + '.lrc';
+  // 歌词归档到服务器数据区（dataDir/lyrics/{track_key}.lrc），不污染用户音乐目录
+  let dest;
+  try {
+    const library = require('./library');
+    dest = library.storePath(track, dataDir, 'lyrics', '.lrc');
+  } catch { dest = base + '.lrc'; }
   if (fs.existsSync(dest)) return true; // 已有歌词，不覆盖
   const tBase = path.basename(String(track.path || '')).replace(/\.[^.]+$/, '').toLowerCase();
   let r = db.findLyricByTitle(track.title || track.name, track.artist || '') ||

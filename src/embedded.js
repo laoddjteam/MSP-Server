@@ -58,8 +58,11 @@ async function extractEmbedded(track) {
     }
     // 内嵌歌词：USLT/SYLT → common.lyrics（LRC 时间轴文本原样保留）
     if (needLyrics && Array.isArray(common.lyrics) && common.lyrics.length) {
-      const text = String(common.lyrics.join('\n') || '').trim();
-      if (text.length > 8) {
+      // music-metadata v10 的 lyrics 元素是对象 {text, syncText?, descriptor?}——取 text 字段
+      const text = common.lyrics
+        .map((l) => (l && typeof l === 'object') ? String(l.text || '') : String(l))
+        .filter(Boolean).join('\n').trim();
+      if (text.length > 8 && !text.includes('[object Object]')) {
         fs.writeFileSync(base + '.lrc', text, 'utf8');
         result.lyrics = true;
       }

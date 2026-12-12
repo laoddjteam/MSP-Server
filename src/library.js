@@ -16,6 +16,8 @@ function walk(dir, out = []) {
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of entries) {
     if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+    const en = e.name.toUpperCase();
+    if (en === '$RECYCLE.BIN' || en === 'SYSTEM VOLUME INFORMATION') continue; // 回收站/系统目录
     const full = path.join(dir, e.name);
     if (e.isDirectory()) walk(full, out);
     else if (e.isFile() && AUDIO_EXT.has(path.extname(e.name).toLowerCase())) out.push(full);
